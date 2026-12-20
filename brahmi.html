@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Brahmi Number · TFI Party</title>
+<meta name="description" content="Race to link two Telugu film stars through a chain of films and co-stars, typed from memory. Shortest chain wins.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Hind:wght@400;600;700&family=Ramabhadra&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tfi.css">
+<style>
+.chain{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.link{display:flex;flex-direction:column;align-items:center;font-size:13px;max-width:110px;text-align:center;color:inherit}
+.link b{font-family:Anton,sans-serif;font-weight:400;font-size:15px;color:var(--gold)}
+.panel .link b{color:var(--vel)}
+:root[data-theme=dark] .panel .link b{color:var(--gold)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .panel .link b{color:var(--gold)}}
+.arrow{font-size:22px;opacity:.7}
+.target{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<header class="top"><a class="brand" href="./">← TFI Party<small>బ్రహ్మి నంబర్</small></a></header>
+<main id="app"></main>
+<div id="toast" role="status"></div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="data.js"></script>
+<script src="net.js"></script>
+<script>
+{
+const {P,IDS,FILMS,card,esc,pick,path,matchFilm,findPerson,shuffle}=TFI;
+const PTS=[5,3,2];
+function newRound(R){
+  const G=R.G;let a,b,best;
+  for(let k=0;k<400;k++){a=pick(IDS);b=pick(IDS);best=a!==b&&path(a,b);if(best&&best.length>=4&&best.length<=5)break}
+  G.round++;
+  G.r={a,b,best,start:Date.now(),until:R.until(G.secs*1000),phase:'play',chains:{},films:{},done:{},gave:{}};
+  G.ids.forEach(id=>{G.r.chains[id]=[a];G.r.films[id]=[]});
+}
+function finishRound(R){
+  const G=R.G,r=G.r;r.phase='reveal';r.pts={};
+  const fin=G.ids.filter(id=>r.done[id]!=null).sort((x,y)=>(r.chains[x].length-r.chains[y].length)||(r.done[x]-r.done[y]));
+  const opt=r.best.length;
+  fin.forEach((id,i)=>{const p=(PTS[i]??1)+(r.chains[id].length===opt?2:0);r.pts[id]=p;G.scores[id]=(G.scores[id]||0)+p});
+  r.order=fin;r.next=R.until(20000);
+}
+Game({
+  id:'brahmi',title:'Brahmi Number',te:'బ్రహ్మి నంబర్',min:1,max:8,solo:true,lateJoin:true,
+  blurb:'Two stars appear. Link them through films and co-stars, typed from memory. The shortest chain wins the round.',
+  rules:['Each round shows two stars, A and B.','Build a chain from A to B: type a film A worked on and a star from that film. Then a film that star worked on and the next star, and so on, until you reach B.','Every link is checked against the film list. You type the films and the stars from memory; nicknames like Tarak, Bunny or Brahmi work.','Shortest chain wins the round: 5 points, then 3 and 2, and 1 for anyone else who finishes. Matching the shortest possible chain earns 2 more.','Ties on length go to whoever finished first. Play several rounds; most points wins.'],
+  options:R=>`<label>Rounds <select id="o-rounds">${[3,5,8].map(n=>`<option ${n===(R.opts.rounds||5)?'selected':''}>${n}</option>`).join('')}</select></label><label>Time per round <select id="o-secs">${[90,120,180].map(n=>`<option value="${n}" ${n===(R.opts.secs||120)?'selected':''}>${n} seconds</option>`).join('')}</select></label>`,
+  readOptions:()=>({rounds:+(document.getElementById('o-rounds')?.value||5),secs:+(document.getElementById('o-secs')?.value||120)}),
+  optionsText:o=>`${o.rounds||5} rounds, ${o.secs||120} seconds each.`,
+  start(R,o){R.G={ids:R.ids(),rounds:o.rounds||5,secs:o.secs||120,round:0,scores:{},over:false};newRound(R);return R.G},
+  onJoin(R,id){const G=R.G;if(!G.ids.includes(id)){G.ids.push(id);G.r.chains[id]=[G.r.a];G.r.films[id]=[]}},
+  action(R,id,type,d){
+    const G=R.G,r=G.r;if(!r)return;
+    if(type==='next'&&r.phase==='reveal'&&id===R.pid){if(G.round>=G.rounds)G.over=true;else newRound(R);return}
+    if(r.phase!=='play'||!r.chains[id]||r.done[id]!=null||r.gave[id])return;
+    const ch=r.chains[id],end=ch[ch.length-1];
+    if(type==='undo'){if(ch.length>1){ch.pop();r.films[id].pop()}return}
+    if(type==='giveup'){r.gave[id]=true;return}
+    if(type!=='link')return;
+    const ft=String(d.film||'').slice(0,80),st=String(d.star||'').slice(0,40);
+    const f=matchFilm(ft,null);
+    if(f<0)return R.tell(id,`“${ft}” is not in the film list. Try another film.`);
+    const cands=TFI.findFilms(ft).filter(i=>FILMS[i].c.includes(end));
+    const fi=cands.length?cands[0]:f;
+    const who=findPerson(st);
+    if(!who)return R.tell(id,`Couldn’t tell which star “${st}” is. Try the full name.`);
+    if(!FILMS[fi].c.includes(end))return R.tell(id,`The list doesn’t have ${P[end].name} in ${FILMS[fi].t}.`);
+    if(!FILMS[fi].c.includes(who))return R.tell(id,`The list doesn’t have ${P[who].name} in ${FILMS[fi].t}.`);
+    if(ch.includes(who))return R.tell(id,`${P[who].name} is already in your chain.`);
+    ch.push(who);r.films[id].push(FILMS[fi].t+' ('+FILMS[fi].y+')');
+    if(who===r.b)r.done[id]=Date.now()-r.start;
+  },
+  tick(R){
+    const G=R.G,r=G.r;if(!r||G.over)return false;
+    if(r.phase==='play'){const all=G.ids.filter(id=>R.on(id)).every(id=>r.done[id]!=null||r.gave[id]);if(Date.now()>r.until||all){finishRound(R);return true}}
+    else if(r.phase==='reveal'&&Date.now()>r.next){if(G.round>=G.rounds)G.over=true;else newRound(R);return true}
+    return false;
+  },
+  view(R,id){
+    const G=R.G,r=G.r;const reveal=r.phase==='reveal'||G.over;
+    return{over:G.over,round:G.round,rounds:G.rounds,scores:G.scores,ids:G.ids,
+      r:{a:r.a,b:r.b,until:r.until,next:r.next,phase:r.phase,pts:r.pts||{},order:r.order||[],best:reveal?r.best:null,
+        mine:{chain:r.chains[id]||[r.a],films:r.films[id]||[],done:r.done[id],gave:!!r.gave[id]},
+        others:G.ids.map(o=>({id:o,steps:(r.chains[o]||[]).length-1,done:r.done[o]!=null,gave:!!r.gave[o],chain:reveal?r.chains[o]:null,films:reveal?r.films[o]:null,ms:r.done[o]}))}};
+  },
+  render(R){
+    const V=R.V,r=V.r;
+    const chainHTML=(ch,fl,size)=>`<div class="chain">${ch.map((p,i)=>(i?`<span class="link"><span class="arrow">→</span><b>${esc(fl[i-1]||'')}</b></span>`:'')+card(p,{size})).join('')}</div>`;
+    const board=`<div class="panel"><h3>Scores</h3><ul class="list">${V.ids.slice().sort((a,b)=>(V.scores[b]||0)-(V.scores[a]||0)).map(id=>`<li>${esc(R.name(id))}${id===R.pid?' (you)':''}<span class="score">${V.scores[id]||0}</span></li>`).join('')}</ul></div>`;
+    if(V.over){
+      const top=V.ids.slice().sort((a,b)=>(V.scores[b]||0)-(V.scores[a]||0));
+      return`<div class="stage"><p class="note">Game over</p><h3>${esc(R.name(top[0]))} wins with ${V.scores[top[0]]||0} points</h3></div>${board}`;
+    }
+    const head=`<div class="stage"><p class="note">Round ${V.round} of ${V.rounds} · ${r.phase==='play'?`${R.timer(r.until)} seconds left`:'Round over'}</p><div class="target">${card(r.a,{size:'big',label:'From'})}<span class="vs">→ ? →</span>${card(r.b,{size:'big',label:'To'})}</div></div>`;
+    if(r.phase==='reveal'){
+      const rows=r.others.slice().sort((x,y)=>(r.order.indexOf(x.id)+1||99)-(r.order.indexOf(y.id)+1||99)).map(o=>`<div class="panel"><h3>${esc(R.name(o.id))}${o.id===R.pid?' (you)':''} ${o.done?`<span class="ok">${o.steps} links · +${r.pts[o.id]||0}</span>`:'<span class="bad">did not finish</span>'}</h3>${o.chain?chainHTML(o.chain,o.films,'sm'):''}</div>`).join('');
+      const best=r.best?`<div class="panel"><h3>A shortest chain (${r.best.length-1} links)</h3>${chainHTML(r.best,r.best.slice(1).map((p,i)=>{const f=TFI.shares(r.best[i],p)[0];return f!=null?FILMS[f].t:''}),'sm')}</div>`:'';
+      return head+best+rows+(R.isHost()?`<div class="act"><button class="btn gold" data-act="next">Next round now</button><span class="note">Next round starts in ${R.timer(r.next)} s</span></div>`:`<p class="note">Next round in ${R.timer(r.next)} s</p>`)+board;
+    }
+    const m=r.mine,end=m.chain[m.chain.length-1];
+    const key=V.round+':'+m.chain.length,fresh=window._lk!==key?'data-fresh':'';window._lk=key;
+    const status=r.others.map(o=>`<li>${esc(R.name(o.id))}${o.id===R.pid?' (you)':''}<span class="score">${o.done?'✓ '+o.steps:o.gave?'gave up':o.steps+' so far'}</span></li>`).join('');
+    const form=m.done!=null?`<p class="msg">You reached ${esc(P[r.b].name)} in ${m.chain.length-1} links. Waiting for the others…</p>`:m.gave?'<p class="msg">You gave up this round.</p>':
+      `<p>Your chain is at <b>${esc(P[end].name)}</b>. Name a film ${esc(P[end].name)} worked on, and a star from that film.</p>
+       <div class="act"><input type="text" id="film" ${fresh} placeholder="Film" autocomplete="off" autocorrect="off" spellcheck="false" data-enter="link" aria-label="Film"><input type="text" id="star" ${fresh} placeholder="Star from that film" autocomplete="off" autocorrect="off" spellcheck="false" data-enter="link" aria-label="Star">
+       <button class="btn red" data-act="link">Add link</button>${m.chain.length>1?'<button class="btn" data-act="undo">Undo last</button>':''}<button class="btn ghost" data-act="giveup">Give up</button></div>`;
+    return head+`<div class="panel"><h3>Your chain</h3>${chainHTML(m.chain,m.films,'sm')}${form}</div><div class="panel"><h3>Race</h3><ul class="list">${status}</ul></div>`;
+  },
+  ui:{
+    link(el,R){const f=document.getElementById('film'),s=document.getElementById('star');const film=f.value.trim(),star=s.value.trim();
+      if(!film||!star)return toast('Type a film and a star from it.');R.act('link',{film,star});setTimeout(()=>document.getElementById('film')?.focus(),50)}
+  }
+});
+}
+</script>
+</body>
+</html>

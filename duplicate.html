@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Duplicate Fan · TFI Party</title>
+<meta name="description" content="Everyone gets the same Telugu film except one duplicate fan. Give one-word clues, then vote out the fake.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Hind:wght@400;600;700&family=Ramabhadra&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tfi.css">
+<style>
+.myfilm{display:flex;gap:6px 12px;align-items:baseline;flex-wrap:wrap;margin:4px 0 2px}
+.myfilm .bigtxt{color:var(--gold);overflow-wrap:anywhere}
+.myfilm .yr{font-family:Anton,sans-serif;font-size:20px;color:var(--cream);opacity:.85}
+.clues{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+.clues li{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;border-bottom:1px dashed var(--line);padding:4px 2px}
+.clues li b{min-width:90px}
+.clues li q{font-family:Anton,sans-serif;font-size:20px;quotes:"“" "”";overflow-wrap:anywhere}
+.clues li i{color:var(--soft)}
+.clues li.now{border-bottom-color:var(--gold)}
+.clues .lap{font-size:12px;color:var(--soft);font-weight:700;text-transform:uppercase;letter-spacing:.06em;border:0;padding-top:8px}
+.votes{display:flex;gap:8px;flex-wrap:wrap}
+.votes .btn[aria-pressed=true]{box-shadow:0 0 0 3px var(--gold)}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px;margin-top:10px}
+.pair div{background:rgba(0,0,0,.25);border-radius:12px;padding:10px 12px}
+.pair .lbl{font-size:13px;color:#f3cfa9}
+.pair .t{font-family:Anton,sans-serif;font-size:24px;color:var(--gold);line-height:1.1;overflow-wrap:anywhere}
+.arrowv{color:var(--soft)}
+</style>
+</head>
+<body>
+<header class="top"><a class="brand" href="./">← TFI Party<small>డూప్లికేట్ ఫ్యాన్</small></a></header>
+<main id="app"></main>
+<div id="toast" role="status"></div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="data.js"></script>
+<script src="net.js"></script>
+<script>
+{
+const {P,FILMS,esc,pick,shuffle,norm,findFilms}=TFI;
+const CLUE=40000,VOTE=45000,LAST=30000,SHOW=15000;
+const F3=FILMS.map((f,i)=>i).filter(i=>FILMS[i].c.length>=3);
+/* title words of 4+ letters, normalised */
+const words=t=>String(t).split(/[^A-Za-z0-9]+/).filter(w=>w.replace(/[^A-Za-z]/g,'').length>=4).map(norm).filter(Boolean);
+const distinct=(a,b)=>{const wa=words(FILMS[a].t),wb=words(FILMS[b].t);return!wa.some(w=>wb.includes(w))&&!findFilms(FILMS[b].t).includes(a)&&!findFilms(FILMS[a].t).includes(b)};
+const both=(a,b)=>FILMS[a].c.filter(p=>FILMS[b].c.includes(p));
+function pair(used){
+  let pool=F3.filter(i=>!used.includes(i));if(pool.length<20)pool=F3.slice();
+  let fb=null;
+  for(const a of shuffle(pool.slice())){
+    const sh=shuffle(pool.filter(b=>b!==a&&both(a,b).length));
+    const hero=sh.filter(b=>both(a,b).some(p=>P[p].role==='hero'));
+    const b=hero.find(b=>distinct(a,b));if(b!=null)return[a,b];
+    if(!fb){const c=sh.find(b=>distinct(a,b));if(c!=null)fb=[a,c]}
+  }
+  return fb;
+}
+function leaks(text,f){
+  const n=norm(text),cw=text.split(/[^A-Za-z0-9]+/).map(norm).filter(Boolean);
+  if(f.k.some(k=>cw.includes(k)||(k.length>=4&&n.includes(k))))return true;
+  return words(f.t).some(w=>cw.includes(w)||(w.length>=4&&n.includes(w)));
+}
+function newRound(R){
+  const G=R.G;const[a,b]=pair(G.used);G.used.push(a,b);G.round++;
+  const s=Math.random()*G.ids.length|0,rot=G.ids.slice(s).concat(G.ids.slice(0,s)),order=[];
+  for(let l=0;l<G.laps;l++)order.push(...rot);
+  G.r={a,b,dup:pick(G.ids),phase:'clue',order,turn:0,until:R.until(CLUE),clues:[],votes:{},pts:{}};
+  skipAway(R);
+}
+function skipAway(R){
+  const r=R.G.r;
+  while(r.turn<r.order.length&&!R.on(r.order[r.turn])){r.clues.push({id:r.order[r.turn],text:'',none:1});r.turn++}
+  if(r.turn>=r.order.length){r.phase='vote';r.until=R.until(VOTE)}
+}
+function nextTurn(R){const r=R.G.r;r.turn++;r.until=R.until(CLUE);skipAway(R)}
+function endVote(R){
+  const G=R.G,r=G.r,t={};G.ids.forEach(id=>t[id]=0);
+  Object.values(r.votes).forEach(v=>t[v]++);
+  const max=Math.max(...Object.values(t)),top=G.ids.filter(id=>t[id]===max);
+  r.tally=t;r.accused=max>0&&top.length===1?top[0]:null;r.caught=r.accused===r.dup;
+  if(r.caught&&R.on(r.dup)){r.phase='last';r.until=R.until(LAST)}else finish(R);
+}
+function finish(R){
+  const G=R.G,r=G.r,pts={};G.ids.forEach(id=>pts[id]=0);
+  if(!r.caught)pts[r.dup]+=3;else if(r.guessOk)pts[r.dup]+=2;
+  G.ids.forEach(id=>{if(id===r.dup)return;if(r.votes[id]===r.dup)pts[id]++;if(r.caught&&!r.guessOk)pts[id]++});
+  G.ids.forEach(id=>G.scores[id]=(G.scores[id]||0)+pts[id]);
+  r.pts=pts;r.phase='reveal';r.until=R.until(SHOW);
+}
+function next(R){const G=R.G;if(G.round>=G.rounds)G.over=true;else newRound(R)}
+const ft=i=>({t:FILMS[i].t,y:FILMS[i].y});
+Game({
+  id:'duplicate',title:'Duplicate Fan',te:'డూప్లికేట్ ఫ్యాన్',min:4,max:8,solo:false,lateJoin:false,
+  blurb:'Everyone gets the same film except one duplicate fan. One-word clues, then vote out the fake.',
+  rules:['Each round everyone is dealt the same Telugu film, except one player, the duplicate fan, who gets a different film that shares a star with it. Nobody is told who the duplicate is, not even the duplicate.',
+    'You only see your own film’s title. Take turns giving a clue of one to three words about it: a scene, a dialogue, a song, a character, a location. Words from the title are not allowed.',
+    'Be specific enough to prove you are a real fan, but vague enough that the duplicate can’t work out your film. If the clues sound off to you, you might be the duplicate: blend in.',
+    'Then everyone votes for the player they think is the duplicate. Most votes is accused; a tie at the top means nobody is caught.',
+    'If the duplicate escapes, they score 3. If caught, they get one guess at everyone else’s film: right earns them 2, wrong gives every other player 1.',
+    'Everyone who voted for the duplicate scores 1. Most points after the last round wins.'],
+  options:R=>`<label>Rounds <select id="o-rounds">${[3,5].map(n=>`<option ${n===(R.opts.rounds||3)?'selected':''}>${n}</option>`).join('')}</select></label><label>Clue laps per round <select id="o-laps">${[1,2].map(n=>`<option ${n===(R.opts.laps||2)?'selected':''}>${n}</option>`).join('')}</select></label>`,
+  readOptions:()=>({rounds:+(document.getElementById('o-rounds')?.value||3),laps:+(document.getElementById('o-laps')?.value||2)}),
+  optionsText:o=>`${o.rounds||3} rounds, ${o.laps||2} clue ${(o.laps||2)===1?'lap':'laps'} each.`,
+  start(R,o){R.G={ids:R.ids(),rounds:o.rounds===5?5:3,laps:o.laps===1?1:2,round:0,scores:{},used:[],over:false};newRound(R);return R.G},
+  action(R,id,type,d){
+    const G=R.G,r=G&&G.r;if(!r||G.over||!G.ids.includes(id))return;
+    if(type==='next'){if(r.phase==='reveal'&&id===R.pid)next(R);return}
+    if(type==='clue'){
+      if(r.phase!=='clue'||r.order[r.turn]!==id)return R.tell(id,'It is not your turn to give a clue.');
+      const text=String(d.text||'').replace(/\s+/g,' ').trim().slice(0,60);
+      if(!norm(text))return R.tell(id,'Type a clue first.');
+      if(text.length>24)return R.tell(id,'Keep the clue to 24 characters.');
+      if(text.split(' ').length>3)return R.tell(id,'One to three words only.');
+      const f=FILMS[id===r.dup?r.b:r.a];
+      if(leaks(text,f))return R.tell(id,`That gives away the title of ${f.t}. Try another clue.`);
+      r.clues.push({id,text});nextTurn(R);return;
+    }
+    if(type==='vote'){
+      if(r.phase!=='vote')return;
+      const t=String(d.id||'').slice(0,20);
+      if(t===id)return R.tell(id,'You can’t vote for yourself.');
+      if(!G.ids.includes(t))return;
+      r.votes[id]=t;return;
+    }
+    if(type==='guess'){
+      if(r.phase!=='last'||id!==r.dup)return;
+      const text=String(d.text||'').trim().slice(0,60);
+      if(!text)return R.tell(id,'Type the film you think everyone else had.');
+      const c=findFilms(text);
+      if(!c.length)return R.tell(id,`“${text}” is not in the film list. Try another spelling.`);
+      if(c.includes(r.b)&&!c.includes(r.a))return R.tell(id,'That is the film you were dealt. Guess the film everyone else had.');
+      r.guessOk=c.includes(r.a);r.guess=FILMS[r.guessOk?r.a:c[0]].t;finish(R);
+    }
+  },
+  tick(R){
+    const G=R.G,r=G.r;if(!r||G.over)return false;const now=Date.now();
+    if(r.phase==='clue'){const cur=r.order[r.turn];if(now>r.until||!R.on(cur)){r.clues.push({id:cur,text:'',none:1});nextTurn(R);return true}}
+    else if(r.phase==='vote'){if(now>r.until||G.ids.filter(id=>R.on(id)).every(id=>r.votes[id])){endVote(R);return true}}
+    else if(r.phase==='last'){if(now>r.until||!R.on(r.dup)){finish(R);return true}}
+    else if(r.phase==='reveal'&&now>r.until){next(R);return true}
+    return false;
+  },
+  view(R,id){
+    const G=R.G,r=G.r,rv=r.phase==='reveal',out=rv||r.phase==='last',me=G.ids.includes(id);
+    return{over:G.over,round:G.round,rounds:G.rounds,ids:G.ids,scores:G.scores,
+      r:{phase:r.phase,until:r.until,film:me?ft(id===r.dup?r.b:r.a):null,turn:r.order[r.turn]||null,n:r.turn,total:r.order.length,per:G.ids.length,
+        clues:r.clues,voted:Object.keys(r.votes),myVote:r.votes[id]||null,
+        accused:out?r.accused:null,caught:out?r.caught:null,isDup:out&&id===r.dup,
+        reveal:rv?{a:ft(r.a),b:ft(r.b),shared:both(r.a,r.b).map(p=>P[p].name),dup:r.dup,votes:r.votes,tally:r.tally,pts:r.pts,guess:r.guess||null,guessOk:!!r.guessOk}:null}};
+  },
+  render(R){
+    const V=R.V,r=V.r,you=id=>id===R.pid?' (you)':'',nm=id=>esc(R.name(id))+you(id);
+    const rank=V.ids.slice().sort((a,b)=>(V.scores[b]||0)-(V.scores[a]||0));
+    const board=`<div class="panel"><h3>Scores</h3><ul class="list">${rank.map(id=>`<li>${nm(id)}<span class="score">${V.scores[id]||0}</span></li>`).join('')}</ul></div>`;
+    if(V.over){
+      const best=V.scores[rank[0]]||0,top=rank.filter(id=>(V.scores[id]||0)===best);
+      return`<div class="stage"><p class="note">Game over</p><h3>${top.length>1?top.map(id=>esc(R.name(id))).join(' and ')+' tie':esc(R.name(top[0]))+' wins'} with ${best} ${best===1?'point':'points'}</h3></div>${board}`;
+    }
+    const clueList=()=>{let h='';r.clues.forEach((c,i)=>{if(i%r.per===0&&r.total>r.per)h+=`<li class="lap">Lap ${i/r.per+1}</li>`;h+=`<li><b>${nm(c.id)}</b>${c.none?'<i>(no clue)</i>':`<q>${esc(c.text)}</q>`}</li>`});
+      if(r.phase==='clue'){if(r.n%r.per===0&&r.total>r.per)h+=`<li class="lap">Lap ${r.n/r.per+1}</li>`;h+=`<li class="now"><b>${nm(r.turn)}</b><i>thinking…</i></li>`}
+      return`<ol class="clues">${h||'<li><i>No clues yet.</i></li>'}</ol>`};
+    const phase={clue:`Clue ${r.n+1} of ${r.total} · ${R.timer(r.until)} s`,vote:`Vote · ${R.timer(r.until)} s left`,last:`Last chance · ${R.timer(r.until)} s`,reveal:'Round over'}[r.phase];
+    if(r.phase==='reveal'){
+      const x=r.reveal,res=r.accused==null?'Nobody was caught: the vote was tied.':!r.caught?`${esc(R.name(r.accused))} was accused, but was a real fan. The duplicate escapes!`:x.guessOk?`Caught! But ${esc(R.name(x.dup))} guessed the film right.`:`Caught! ${x.guess?`${esc(R.name(x.dup))} guessed “${esc(x.guess)}”, which is wrong.`:`${esc(R.name(x.dup))} didn’t guess the film.`}`;
+      const votes=V.ids.map(id=>`<li${id===x.dup?' class="win"':''}>${nm(id)}${id===x.dup?' <span class="chip2">duplicate</span>':''} <span class="arrowv">→ ${x.votes[id]?esc(R.name(x.votes[id])):'no vote'}</span><span class="score">+${x.pts[id]||0}</span></li>`).join('');
+      return`<div class="stage"><p class="note">Round ${V.round} of ${V.rounds} · Round over</p><h3>${esc(R.name(x.dup))}${you(x.dup)} was the duplicate fan</h3>
+        <div class="pair"><div><p class="lbl">Everyone else had</p><p class="t">${esc(x.a.t)} (${x.a.y})</p></div><div><p class="lbl">The duplicate had</p><p class="t">${esc(x.b.t)} (${x.b.y})</p></div></div>
+        ${x.shared.length?`<p class="note">Both films have ${esc(x.shared.join(', '))}.</p>`:''}<p class="msg" style="color:var(--ink)">${res}</p></div>
+        <div class="panel"><h3>Votes and points</h3><ul class="list">${votes}</ul></div>
+        <div class="panel"><h3>Clues</h3>${clueList()}</div>
+        ${R.isHost()?`<div class="act"><button class="btn gold" data-act="next">${V.round>=V.rounds?'Final scores':'Next round now'}</button><span class="note">${V.round>=V.rounds?'Final scores':'Next round'} in ${R.timer(r.until)} s</span></div>`:`<p class="note">${V.round>=V.rounds?'Final scores':'Next round'} in ${R.timer(r.until)} s</p>`}${board}`;
+    }
+    const head=`<div class="stage"><p class="note">Round ${V.round} of ${V.rounds} · ${phase}</p>${r.film?`<p class="note">Your film</p><div class="myfilm"><span class="bigtxt">${esc(r.film.t)}</span><span class="yr">${r.film.y}</span></div>`:''}<p class="note">Everyone has this film except one duplicate fan. It might be you.</p></div>`;
+    let body='';
+    if(r.phase==='clue'){
+      if(r.turn===R.pid){
+        const key=V.round+':'+r.n,fresh=window._dk!==key?'data-fresh':'';window._dk=key;
+        body=`<div class="panel"><h3>Your clue</h3><p>One to three words about your film. No words from the title.</p><div class="act"><input type="text" id="clue" ${fresh} maxlength="24" placeholder="e.g. Rain fight" autocomplete="off" autocorrect="off" spellcheck="false" data-enter="clue" aria-label="Your clue"><button class="btn red" data-act="clue">Give clue</button></div></div>`;
+      }else body=`<p class="msg">Waiting for ${esc(R.name(r.turn))} to give a clue…</p>`;
+      body+=`<div class="panel"><h3>Clues so far</h3>${clueList()}</div>`;
+    }else if(r.phase==='vote'){
+      const can=V.ids.includes(R.pid);
+      body=`<div class="panel"><h3>Who is the duplicate fan?</h3>${can?`<p>Vote for one player. You can change your vote until the time runs out.</p><div class="votes">${V.ids.filter(id=>id!==R.pid).map(id=>`<button class="btn ${r.myVote===id?'gold':''}" data-act="vote" data-id="${esc(id)}" aria-pressed="${r.myVote===id}">${esc(R.name(id))}</button>`).join('')}</div>`:''}
+        <ul class="list" style="margin-top:12px">${V.ids.map(id=>`<li>${nm(id)}<span class="score">${r.voted.includes(id)?'✓':'…'}</span></li>`).join('')}</ul></div><div class="panel"><h3>Clues</h3>${clueList()}</div>`;
+    }else if(r.phase==='last'){
+      if(r.isDup){
+        const key='g'+V.round,fresh=window._gk!==key?'data-fresh':'';window._gk=key;
+        body=`<div class="panel"><h3>You were the duplicate fan!</h3><p>Everyone else had a different film that shares a star with ${esc(r.film.t)}. Guess it right to save 2 points.</p><div class="act"><input type="text" id="guess" ${fresh} maxlength="60" placeholder="Their film" autocomplete="off" autocorrect="off" spellcheck="false" data-enter="guess" aria-label="Your guess"><button class="btn red" data-act="guess">Guess</button></div></div>`;
+      }else body=`<p class="msg">${esc(R.name(r.accused))} was caught: they were the duplicate fan! They get one guess at your film…</p>`;
+      body+=`<div class="panel"><h3>Clues</h3>${clueList()}</div>`;
+    }
+    return head+body+board;
+  },
+  ui:{
+    clue(el,R){const i=document.getElementById('clue'),t=(i&&i.value||'').trim();if(!t)return toast('Type a clue first.');R.act('clue',{text:t})},
+    guess(el,R){const i=document.getElementById('guess'),t=(i&&i.value||'').trim();if(!t)return toast('Type the film you think everyone else had.');R.act('guess',{text:t})}
+  }
+});
+}
+</script>
+</body>
+</html>

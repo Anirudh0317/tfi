@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Producer Auction · TFI Party</title>
+<meta name="description" content="You have ₹100 crore. Bid for a hero, heroine, villain, comedian, director and music director. Real past pairings make your film a hit.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Hind:wght@400;600;700&family=Ramabhadra&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tfi.css">
+<style>
+.lot{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.lot .info{flex:1 1 200px}
+.amt{font-family:Anton,sans-serif;font-size:clamp(36px,9vw,54px);line-height:1;color:var(--gold);margin:4px 0}
+.who{font-weight:700;font-size:18px}
+.clock{font-family:Anton,sans-serif;font-size:22px;background:rgba(0,0,0,.25);border-radius:10px;padding:2px 10px;display:inline-block;margin-top:6px}
+.sold{font-family:Anton,sans-serif;font-size:clamp(26px,6vw,36px);color:var(--gold);line-height:1.1}
+.stage .btn small{font-weight:400;opacity:.8}
+.stage .chips .chip{color:var(--cream)}
+.prods{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,640px),1fr));gap:0 14px}
+.panel.me{border-color:var(--gold)}
+.ph-h{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-bottom:6px}
+.ph-h b{font-size:18px}
+.ph-h .score{font-size:22px}
+.cast{display:grid;grid-template-columns:repeat(6,minmax(0,96px));gap:6px}
+.cast>*{width:100%!important;height:auto!important;aspect-ratio:96/136}
+.slot{border:2px dashed var(--line);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-size:12px;color:var(--soft);padding:4px;gap:4px}
+.slot i{font-style:normal;font-weight:700;color:#fff;background:var(--rc);border-radius:6px;padding:0 6px;font-size:11px}
+.slot.now{border-color:var(--gold);border-style:solid}
+@media(max-width:560px){.cast{grid-template-columns:repeat(3,minmax(0,96px))}}
+.brk li{font-size:15px}
+.brk li small{color:var(--soft);flex-basis:100%;font-size:13px}
+.brk .score{font-size:18px}
+.log li{font-size:15px}
+.ttl{font-style:italic}
+</style>
+</head>
+<body>
+<header class="top"><a class="brand" href="./">← TFI Party<small>ప్రొడ్యూసర్ వేలం</small></a></header>
+<main id="app"></main>
+<div id="toast" role="status"></div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="data.js"></script>
+<script src="net.js"></script>
+<script>
+{
+const {P,IDS,FILMS,BY,ROLES,card,esc,shuffle,shares}=TFI;
+const ORDER=['director','hero','heroine','music','villain','comedian'];
+const START=100,BASE=1,INCS=[1,2,5],LOT_MS=12000,BUMP_MS=6000,PAUSE_MS=2500,TITLE_MS=40000,TMAX=30;
+const r1=n=>Math.round(n*10)/10;
+const cr=n=>'₹'+r1(n)+' Cr';
+const lbl=r=>ROLES[r].label,low=r=>lbl(r).toLowerCase();
+const ofRole=r=>IDS.filter(id=>P[id].role===r);
+const empty=(G,id)=>ORDER.filter(r=>!G.cast[id][r]).length;
+const cap=(G,id)=>G.budget[id]-(empty(G,id)-1);           // keep ₹1 Cr for every other empty slot
+const missing=G=>G.ids.filter(id=>!G.cast[id][ORDER[G.ri]]);
+const cleanT=s=>String(s??'').replace(/[\u0000-\u001f\u007f<>]/g,'').replace(/\s+/g,' ').trim().slice(0,TMAX);
+function log(G,e){G.log.unshift(e);if(G.log.length>8)G.log.length=8}
+function startRole(R){const G=R.G;G.lots=shuffle(ofRole(ORDER[G.ri])).slice(0,G.ids.length+1);G.li=-1;openLot(R)}
+function openLot(R){const G=R.G;G.li++;G.key++;G.lot={p:G.lots[G.li],bid:0,by:null,until:R.until(LOT_MS),closed:false,next:0}}
+function closeLot(R){
+  const G=R.G,L=G.lot,r=ORDER[G.ri];
+  if(L.by){G.budget[L.by]-=L.bid;G.cast[L.by][r]={p:L.p,price:L.bid};log(G,{t:'sold',p:L.p,by:L.by,price:L.bid})}
+  else log(G,{t:'unsold',p:L.p});
+  L.closed=true;L.next=R.until(PAUSE_MS);
+}
+function nextLot(R){
+  const G=R.G,m=missing(G);
+  if(!m.length||G.li+1>=G.lots.length||m.every(id=>!R.on(id)))return endRole(R);
+  openLot(R);
+}
+function endRole(R){
+  const G=R.G,r=ORDER[G.ri];
+  const have=new Set(G.ids.map(id=>G.cast[id][r]&&G.cast[id][r].p).filter(Boolean));
+  const pool=shuffle(ofRole(r).filter(id=>!have.has(id)));   // unsold or never drawn
+  missing(G).forEach(id=>{const p=pool.pop();G.budget[id]-=BASE;G.cast[id][r]={p,price:BASE,nb:true};log(G,{t:'new',p,by:id});
+    R.tell(id,`No ${low(r)} for you at auction, so you signed a newcomer: ${P[p].name} for ₹1 Cr.`)});
+  G.lot=null;
+  if(++G.ri>=ORDER.length){G.phase='title';G.until=R.until(TITLE_MS);return}
+  startRole(R);
+}
+const rival=R=>{const G=R.G,L=G.lot,need=L.by?L.bid+1:BASE;return missing(G).some(id=>id!==L.by&&R.on(id)&&cap(G,id)>=need)};
+function release(R){
+  const G=R.G;
+  G.res=G.ids.map(id=>{
+    const ps=ORDER.map(r=>G.cast[id][r].p),pairs=[];
+    for(let i=0;i<ps.length;i++)for(let j=i+1;j<ps.length;j++){const f=shares(ps[i],ps[j]),k=f.length;
+      if(k)pairs.push({a:ps[i],b:ps[j],k,pts:12+4*(Math.min(k,4)-1),f:f.slice(0,3).map(x=>FILMS[x].t)})}
+    pairs.sort((x,y)=>y.pts-x.pts||y.k-x.k);
+    const stars=ps.map(p=>Math.min(15,0.5*BY[p].length));
+    const pair=pairs.reduce((s,x)=>s+x.pts,0),star=r1(stars.reduce((s,x)=>s+x,0)),save=r1(G.budget[id]*0.3),luck=r1(Math.random()*30-10);
+    return{id,title:G.titles[id]||'Untitled production',pairs,pair,stars,star,left:G.budget[id],save,luck,total:r1(pair+star+save+luck)};
+  }).sort((a,b)=>b.total-a.total);
+  G.phase='release';G.over=true;
+}
+Game({
+  id:'auction',title:'Producer Auction',te:'ప్రొడ్యూసర్ వేలం',min:3,max:8,solo:false,lateJoin:false,
+  blurb:'You have ₹100 crore. Bid for a hero, heroine, villain, comedian, director and music director. Real past pairings make your film a hit.',
+  rules:['Every producer starts with ₹100 crore and must cast six slots: director, hero, heroine, music director, villain and comedian.','The auction runs one role at a time, in that order. For each role a few stars come up one by one.','A star opens at ₹1 crore. The first bid is ₹1 crore; after that tap +1, +2 or +5 crore to raise the high bid. Each lot runs 12 seconds and every new bid puts at least 6 seconds back on the clock.','When the clock runs out, the highest bidder pays and signs the star. Nobody bids? The star goes unsold.','You can’t bid for a role you’ve already filled, can’t outbid yourself, and must keep ₹1 crore for each of your other empty slots.','If a role’s stars run out before you sign one, you sign a newcomer for ₹1 crore.','After all six roles, name your film. Then it releases. Box office: every pair in your cast who have worked together earns +12 crore (more for repeat pairings, up to +24 for four or more films), each star adds 0.5 per film in the deck (up to 15), unspent money earns 30%, and release-day luck adds −10 to +20.','Biggest box office wins.'],
+  start(R){
+    const ids=R.ids(),G={ids,budget:{},cast:{},titles:{},sub:{},log:[],phase:'auction',ri:0,key:0,lots:[],li:-1,lot:null,until:0,res:null,over:false};
+    ids.forEach(id=>{G.budget[id]=START;G.cast[id]={}});
+    R.G=G;startRole(R);return G;
+  },
+  action(R,id,type,d){
+    const G=R.G;if(!G||G.over||!G.ids.includes(id))return;
+    if(type==='bid'){
+      const L=G.lot;if(G.phase!=='auction'||!L)return;
+      if(L.closed||+d.lot!==G.key)return R.tell(id,'That lot has closed. Check the star on screen now.');
+      const r=ORDER[G.ri];
+      if(G.cast[id][r])return R.tell(id,`You already have your ${low(r)}.`);
+      if(L.by===id)return R.tell(id,'You are already the highest bidder.');
+      const inc=+d.inc;if(!INCS.includes(inc))return;
+      const amt=L.by?L.bid+inc:BASE,c=cap(G,id);
+      if(amt>c)return R.tell(id,`You can bid at most ${cr(c)}: keep ₹1 Cr for each of your other empty slots.`);
+      L.bid=amt;L.by=id;L.until=Math.max(L.until,R.until(BUMP_MS));return;
+    }
+    if(type==='title'&&G.phase==='title'){const t=cleanT(d.text);if(t)G.titles[id]=t;G.sub[id]=true;return}
+  },
+  tick(R){
+    const G=R.G;if(!G||G.over)return false;const now=Date.now();
+    if(G.phase==='auction'){
+      const L=G.lot;
+      if(L.closed){if(now>=L.next){nextLot(R);return true}return false}
+      if(now>=L.until||!rival(R)){closeLot(R);return true}
+      return false;
+    }
+    if(G.phase==='title'&&(now>=G.until||G.ids.filter(id=>R.on(id)).every(id=>G.sub[id]))){release(R);return true}
+    return false;
+  },
+  view(R,id){
+    const G=R.G;
+    return{over:G.over,phase:G.phase,ids:G.ids,ri:G.ri,budget:G.budget,cast:G.cast,key:G.key,log:G.log,until:G.until,sub:G.sub,
+      lot:G.lot&&{p:G.lot.p,bid:G.lot.bid,by:G.lot.by,until:G.lot.until,closed:G.lot.closed,n:G.li+1,of:G.lots.length},
+      next:G.lot?G.lots.slice(G.li+1):[],mytitle:G.titles[id]||'',res:G.res};
+  },
+  render(R){
+    const V=R.V,me=R.pid,inG=V.ids.includes(me);
+    const nm=id=>esc(R.name(id))+(id===me?' (you)':'');
+    const order=V.ids.slice().sort((a,b)=>(b===me)-(a===me));
+    const castHTML=(id,labels)=>`<div class="cast">${ORDER.map((r,i)=>{const c=V.cast[id][r];
+      if(c)return card(c.p,{size:'sm',label:labels?labels[i]:c.nb?'Newcomer · ₹1 Cr':`${lbl(r)} · ${cr(c.price)}`,foot:c.nb?'Newcomer':cr(c.price)});
+      return`<div class="slot ${V.phase==='auction'&&r===ORDER[V.ri]?'now':''}" style="--rc:${ROLES[r].c}"><i>${esc(lbl(r))}</i>Empty</div>`}).join('')}</div>`;
+    if(V.over&&V.res){
+      const res=V.res,w=res[0];
+      const rank=`<div class="panel"><h3>Box office</h3><ol class="list">${res.map((x,i)=>`<li class="${i?'':'win'}">${i+1}. ${nm(x.id)} · <span class="ttl">“${esc(x.title)}”</span><span class="score">${cr(x.total)}</span></li>`).join('')}</ol></div>`;
+      const sg=n=>(n<0?'−':'+')+Math.abs(r1(n));
+      const brk=res.map((x,i)=>`<div class="panel ${x.id===me?'me':''}"><div class="ph-h"><b>${i+1}. ${nm(x.id)}</b><span class="ttl">“${esc(x.title)}”</span><span class="score">${cr(x.total)}</span></div>
+        ${castHTML(x.id,x.stars.map(s=>'★ +'+s))}
+        <ul class="list brk" style="margin-top:10px">${x.pairs.length?x.pairs.map(p=>`<li>${esc(P[p.a].name)} × ${esc(P[p.b].name)} · ${p.k} film${p.k>1?'s':''} together<span class="score">+${p.pts}</span><small>${esc(p.f.join(', '))}${p.k>3?'…':''}</small></li>`).join(''):'<li>No past pairings in this cast<span class="score">+0</span></li>'}
+        <li>Star power (0.5 per film in the deck, max 15 each)<span class="score">+${x.star}</span></li>
+        <li>Savings: ${cr(x.left)} unspent × 0.3<span class="score">+${x.save}</span></li>
+        <li>Release-day luck<span class="score">${sg(x.luck)}</span></li></ul></div>`).join('');
+      return`<div class="stage"><p class="note">Release day · Game over</p><h3>${w.id===me?"Your":esc(R.name(w.id))+"’s"} “${esc(w.title)}” tops the box office with ${cr(w.total)}</h3></div>${rank}${brk}`;
+    }
+    const prods=`<div class="prods">${order.map(id=>{
+      let st='';
+      if(V.phase==='auction'){const r=ORDER[V.ri];
+        st=V.lot&&V.lot.by===id&&!V.lot.closed?'<span class="ok">High bidder</span>':V.cast[id][r]?`Has a ${esc(low(r))}`:`Max bid ${cr(cap(V,id))}`}
+      else if(V.phase==='title')st=V.sub[id]?'<span class="ok">Title in</span>':'Naming the film…';
+      return`<div class="panel ${id===me?'me':''}"><div class="ph-h"><b>${nm(id)}</b>${R.on(id)?'':'<span class="note">away</span>'}<span class="note">${st}</span><span class="score">${cr(V.budget[id])}</span></div>${castHTML(id)}</div>`}).join('')}</div>`;
+    const logHTML=V.log.length?`<div class="panel"><h3>Auction log</h3><ul class="list log">${V.log.map(e=>`<li>${e.t==='sold'?`${esc(P[e.p].name)} sold to ${nm(e.by)}<span class="score">${cr(e.price)}</span>`:e.t==='new'?`${nm(e.by)} signed a newcomer: ${esc(P[e.p].name)}<span class="score">₹1 Cr</span>`:`${esc(P[e.p].name)} went unsold`}</li>`).join('')}</ul></div>`:'';
+    if(V.phase==='title'){
+      const done=V.sub[me];
+      return`<div class="stage"><p class="note">The cast is locked · ${R.timer(V.until)} seconds left</p><h3>Name your film</h3>
+        ${inG?`<div class="act"><input type="text" id="ftitle" maxlength="${TMAX}" placeholder="Untitled production" autocomplete="off" data-enter="title" aria-label="Film title"><button class="btn gold" data-act="title">${done?'Change title':'Lock title'}</button></div>
+        ${done?`<p class="msg" style="color:var(--ink)">Your film: <span class="ttl">“${esc(V.mytitle||'Untitled production')}”</span>. Waiting for the other producers…</p>`:'<p class="note">Up to 30 characters. Leave it blank to release as “Untitled production”.</p>'}`:''}</div>${prods}${logHTML}`;
+    }
+    const L=V.lot,role=ORDER[V.ri];
+    if(!L)return prods;
+    let btns='',why='';
+    if(!inG)why='You are watching this auction.';
+    else if(!L.closed){
+      const c=cap(V,me),e=ORDER.filter(r=>!V.cast[me][r]).length;
+      if(V.cast[me][role])why=`You already have your ${esc(low(role))}. Sit back and watch.`;
+      else if(L.by===me)why='You are the highest bidder. Hold on and hope nobody tops it.';
+      else{
+        btns=!L.by?`<button class="btn gold" data-act="bid" data-inc="1" data-lot="${V.key}">Bid ₹1 Cr</button>`
+          :INCS.map(i=>`<button class="btn gold" data-act="bid" data-inc="${i}" data-lot="${V.key}" ${L.bid+i>c?'disabled':''}>+${i} Cr <small>→ ${cr(L.bid+i)}</small></button>`).join('');
+        if(L.by&&L.bid+INCS[INCS.length-1]>c)why=`Your max bid is ${cr(c)}${e>1?`: you must keep ₹1 Cr for each of your ${e-1} other empty slot${e>2?'s':''}`:''}.`;
+      }
+    }
+    const status=L.closed?(L.by?`<p class="sold">Sold to ${nm(L.by)} for ${cr(L.bid)}</p>`:'<p class="sold">Unsold</p>')
+      :`<p class="note">${L.by?'High bid':'Opens at'}</p><p class="amt">${cr(L.by?L.bid:BASE)}</p><p class="who">${L.by?nm(L.by):'No bids yet'}</p><span class="clock">${R.timer(L.until)} s</span>`;
+    const need=V.ids.filter(id=>!V.cast[id][role]);
+    const stage=`<div class="stage"><p class="note">Role ${V.ri+1} of ${ORDER.length}: ${esc(lbl(role))} · Lot ${L.n} of ${L.of}</p>
+      <div class="lot">${card(L.p,{size:'big'})}<div class="info">${status}</div></div>
+      ${btns?`<div class="act">${btns}</div>`:''}${why?`<p class="note" style="margin-top:10px">${why}</p>`:''}
+      <p class="note" style="margin-top:10px">Still casting a ${esc(low(role))}: ${need.map(nm).join(', ')||'nobody'}</p>
+      ${V.next.length?`<p class="note" style="margin:8px 0 0">Still to come in this role:</p><div class="chips">${V.next.map(p=>`<span class="chip">${esc(P[p].name)}</span>`).join('')}</div>`:''}</div>`;
+    return stage+prods+logHTML;
+  },
+  ui:{
+    title(el,R){const i=document.getElementById('ftitle');R.act('title',{text:i?i.value:''})}
+  }
+});
+}
+</script>
+</body>
+</html>

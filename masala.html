@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Masala Story · TFI Party</title>
+<meta name="description" content="The producer reads an over-the-top Telugu masala story with a blank. Everyone plays a star card and a twist; the producer picks the best.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Hind:wght@400;600;700&family=Ramabhadra&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tfi.css">
+<style>
+.story{font-size:clamp(20px,4.6vw,28px);line-height:1.3;font-weight:700;margin:6px 0 4px}
+.blank{display:inline-block;min-width:4.5em;border-bottom:3px solid var(--gold);height:1em;vertical-align:baseline}
+.fill{color:var(--vel)}
+:root[data-theme=dark] .fill{color:var(--gold)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .fill{color:var(--gold)}}
+.stage .fill{color:var(--gold)}
+.ans{flex:1 1 220px;font-size:17px;line-height:1.35}
+.list li .by{font-size:14px;color:var(--soft);flex-basis:100%}
+.list li.win .by{color:inherit;font-weight:700}
+.hand{padding-top:14px}
+.preview{margin:12px 0 0;font-size:17px}
+.stage .cards{margin-top:10px}
+</style>
+</head>
+<body>
+<header class="top"><a class="brand" href="./">← TFI Party<small>మసాలా స్టోరీ</small></a></header>
+<main id="app"></main>
+<div id="toast" role="status"></div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="data.js"></script>
+<script src="net.js"></script>
+<script>
+{
+const {P,IDS,card,esc,shuffle}=TFI;
+const HAND=6,WRITE=60e3,PICK=45e3,REVEAL=8e3,GRACE=5e3;
+const PROMPTS=[
+ 'The hero enters the village riding ___.',
+ 'The villain’s only weakness is ___.',
+ 'Interval bang: the heroine’s father turns out to be ___.',
+ 'The climax fight happens on top of ___.',
+ 'The hero’s mother keeps just one photo in her prayer room: ___.',
+ 'In the flashback we learn the hero was raised by ___.',
+ 'The item song is shot entirely inside ___.',
+ 'The villain’s hundred henchmen are scared of only one thing: ___.',
+ 'To prove his love, the hero lifts ___ with one hand.',
+ 'The comedy track is about a lodge owner chasing ___ for unpaid rent.',
+ 'The heroine falls for the hero after he saves ___ from a speeding lorry.',
+ 'The villain’s secret hideout is hidden behind ___.',
+ 'Second-half twist: the hero’s long-lost twin is actually ___.',
+ 'One punch sends the goon flying all the way to ___.',
+ 'The hero’s slow-motion entry is rudely interrupted by ___.',
+ 'The village elders settle the fifty-year feud by consulting ___.',
+ 'This time the hero’s signature weapon is ___.',
+ 'The duet suddenly moves to Switzerland because of ___.',
+ 'The inspector who arrests the hero turns out to be ___.',
+ 'The villain announces his arrival by sending ___ to the hero’s house.',
+ 'The hero’s best friend sacrifices everything to protect ___.',
+ 'The heroine’s family agrees to the wedding only after meeting ___.',
+ 'The hero walks out of the burning godown holding ___.',
+ 'The theatre whistles loudest when ___ appears on screen.',
+ 'The title card drops while the hero is busy fighting ___.',
+ 'The comedian’s dream sequence features ___ as a superhero.',
+ 'The hero’s speech is so powerful it makes ___ cry.',
+ 'The train fight ends when ___ pulls the emergency chain.',
+ 'The villain’s own mother warns him never to mess with ___.',
+ 'The happy family song at the end has a surprise cameo by ___.',
+ 'Post-credits scene: the sequel will star ___ as the new villain.',
+ 'The hero learnt his fighting skills from ___ in the Himalayas.',
+ 'The heroine’s grand entry happens on top of ___.',
+ 'The rain song is cancelled because ___ forgot the umbrellas.',
+ 'The temple festival is ruined when ___ arrives with a jeep convoy.',
+ 'In the climax, the hero’s tattoo is revealed to be a portrait of ___.',
+ 'To defuse the bomb, the hero has to phone ___.',
+ 'The court case is won when ___ walks in as the surprise witness.',
+ 'The hero’s shirtless reveal is witnessed by a stunned ___.',
+ 'All forty of the villain’s jeeps crash into ___.',
+ 'The village astrologer says the hero’s only perfect match is ___.',
+ 'The hero’s horse is jealous of ___.',
+ 'The villain’s mansion has a giant golden statue of ___.',
+ 'The mass song’s hook step was invented overnight by ___.'
+];
+function draw1(G){
+  if(!G.deck.length){const held=new Set(Object.values(G.hands).flat());G.deck=shuffle(IDS.filter(x=>!held.has(x)))}
+  return G.deck.pop();
+}
+function fill(G,id){const h=G.hands[id]||(G.hands[id]=[]);while(h.length<HAND){const c=draw1(G);if(c==null)break;h.push(c)}}
+function nextRound(R,note=''){
+  const G=R.G,n=G.ids.length;let k=1;
+  while(k<n&&!R.on(G.ids[(G.pi+k)%n]))k++;
+  G.pi=(G.pi+k)%n;
+  if(!G.pq.length)G.pq=shuffle(PROMPTS.map((_,i)=>i));
+  G.round++;G.note=note;
+  G.r={round:G.round,prod:G.ids[G.pi],prompt:PROMPTS[G.pq.pop()],phase:'write',until:R.until(WRITE),subs:{},order:[],winner:null,away:0,note:''};
+}
+function endWrite(R){
+  const G=R.G,r=G.r,ids=Object.keys(r.subs).filter(id=>G.ids.includes(id)&&id!==r.prod);
+  if(ids.length<1)return nextRound(R,'No answers came in, so the next producer takes over.');
+  ids.forEach(id=>{const h=G.hands[id],i=h.indexOf(r.subs[id].card);if(i>=0)h.splice(i,1);fill(G,id)});
+  r.order=shuffle(ids);r.phase='pick';r.until=R.until(PICK);G.note='';
+}
+function reveal(R,note=''){
+  const G=R.G,r=G.r;r.phase='reveal';r.until=R.until(REVEAL);r.note=note;
+  if(r.winner&&(G.scores[r.winner]||0)>=G.target)G.over=true;
+}
+function allIn(R){const G=R.G,r=G.r;return Object.keys(r.subs).length>0&&G.ids.filter(x=>x!==r.prod&&R.on(x)).every(x=>r.subs[x])}
+const line=(prompt,c,tw)=>{const p=prompt.split('___');return`${esc(p[0])}<b class="fill">${esc((P[c]?P[c].name:'?')+(tw?', '+tw:''))}</b>${esc(p.slice(1).join('___'))}`};
+const blank=prompt=>prompt.split('___').map(esc).join('<span class="blank"></span>');
+Game({
+  id:'masala',title:'Masala Story',te:'మసాలా స్టోరీ',min:3,max:8,solo:false,lateJoin:true,
+  blurb:'The producer reads a masala story with a blank. Everyone plays a star card and a twist; the producer picks the best.',
+  rules:['Each round one player is the producer, and everyone sees an over-the-top masala story line with a blank in it.','Everyone else holds six star cards. Tap one to fill the blank, and add a short twist if you like (up to 60 letters), then submit. You can change your answer until the 60 seconds run out.','The producer then sees all the answers, without names, and picks the one they like best. That player scores 1 point. If the producer does not pick within 45 seconds, nobody scores.','Played cards are replaced from the deck, and the producer job moves to the next player.','The first player to reach the target score wins.'],
+  options:R=>`<label>Points to win <select id="o-target">${[3,5,7].map(n=>`<option ${n===(R.opts.target||5)?'selected':''}>${n}</option>`).join('')}</select></label>`,
+  readOptions:()=>({target:+(document.getElementById('o-target')?.value||5)}),
+  optionsText:o=>`First to ${o.target||5} points wins.`,
+  start(R,o){
+    const ids=R.ids(),target=[3,5,7].includes(o.target)?o.target:5;
+    R.G={ids,target,scores:{},hands:{},deck:shuffle(IDS.slice()),pq:shuffle(PROMPTS.map((_,i)=>i)),pi:-1,round:0,note:'',over:false,r:null};
+    ids.forEach(id=>{R.G.scores[id]=0;fill(R.G,id)});
+    nextRound(R);return R.G;
+  },
+  onJoin(R,id){const G=R.G;if(G.ids.includes(id))return;G.ids.push(id);G.scores[id]=0;fill(G,id)},
+  action(R,id,type,d){
+    const G=R.G,r=G.r;if(!r||G.over)return;
+    if(type==='next'){if(id===R.pid&&r.phase==='reveal')nextRound(R);return}
+    if(type==='submit'){
+      if(r.phase!=='write'||id===r.prod||!G.hands[id])return;
+      const c=String(d.id||'');if(!G.hands[id].includes(c))return R.tell(id,'Tap a star card from your hand first.');
+      const tw=String(d.twist||'').replace(/[\u0000-\u001f\u007f]/g,'').replace(/\s+/g,' ').trim().slice(0,60);
+      const was=!!r.subs[id];r.subs[id]={card:c,twist:tw};
+      if(allIn(R))return endWrite(R);
+      return R.tell(id,was?'Answer changed.':'Answer in. You can change it until time runs out.');
+    }
+    if(type==='win'){
+      if(r.phase!=='pick'||id!==r.prod)return;
+      const w=r.order[parseInt(d.i,10)];if(!w)return;
+      r.winner=w;G.scores[w]=(G.scores[w]||0)+1;reveal(R);
+    }
+  },
+  tick(R){
+    const G=R.G,r=G.r;if(!r||G.over)return false;const now=Date.now();
+    if(r.phase==='write'&&(now>r.until||allIn(R))){endWrite(R);return true}
+    if(r.phase==='pick'){
+      if(R.on(r.prod))r.away=0;else if(!r.away)r.away=now;
+      if(r.away&&now-r.away>GRACE){reveal(R,`${R.name(r.prod)} went away, so nobody scores this round.`);return true}
+      if(now>r.until){reveal(R,`${R.name(r.prod)} did not pick in time, so nobody scores this round.`);return true}
+    }
+    if(r.phase==='reveal'&&now>r.until){nextRound(R);return true}
+    return false;
+  },
+  view(R,id){
+    const G=R.G,r=G.r,rev=r.phase==='reveal';
+    return{over:G.over,round:r.round,target:G.target,ids:G.ids,scores:G.scores,note:G.note,
+      r:{prod:r.prod,prompt:r.prompt,phase:r.phase,until:r.until,note:r.note,hand:G.hands[id]||[],mine:r.subs[id]||null,
+        waiting:G.ids.filter(x=>x!==r.prod).map(x=>({id:x,in:!!r.subs[x]})),
+        answers:r.phase==='write'?[]:r.order.map(s=>({card:r.subs[s].card,twist:r.subs[s].twist,by:rev?s:null})),
+        winner:rev?r.winner:null}};
+  },
+  render(R){
+    const V=R.V,r=V.r,me=R.pid,prod=r.prod===me,pname=esc(R.name(r.prod));
+    const you=id=>id===me?' (you)':'';
+    const sorted=V.ids.slice().sort((a,b)=>(V.scores[b]||0)-(V.scores[a]||0));
+    const board=`<div class="panel"><h3>Scores · first to ${V.target}</h3><ul class="list">${sorted.map(id=>`<li class="${id===r.winner?'win':''}">${esc(R.name(id))}${you(id)}${id===r.prod&&!V.over?' <span class="note">producer</span>':''}<span class="score">${V.scores[id]||0}</span></li>`).join('')}</ul></div>`;
+    const answers=(pickable)=>`<ul class="list">${r.answers.map((a,i)=>`<li class="${a.by&&a.by===r.winner?'win':''}"><span class="ans">${line(r.prompt,a.card,a.twist)}</span>${pickable?`<button class="btn gold" data-act="win" data-i="${i}">Pick</button>`:''}${a.by?`<span class="by">${a.by===r.winner?'★ Winner · ':''}${esc(R.name(a.by))}${you(a.by)}</span>`:''}</li>`).join('')}</ul>`;
+    const winA=r.winner?r.answers.find(a=>a.by===r.winner):null;
+    if(V.over){
+      const w=sorted[0];
+      return`<div class="stage"><p class="note">Game over</p><h3>${esc(R.name(w))}${you(w)} wins with ${V.scores[w]||0} points</h3>${winA?`<p class="story">${line(r.prompt,winA.card,winA.twist)}</p>`:''}</div><div class="panel"><h3>Last round</h3>${answers(false)}</div>${board}`;
+    }
+    const note=V.note?`<p class="msg">${esc(V.note)}</p>`:'';
+    const head=`<p class="note">Round ${V.round} · Producer: ${pname}${you(r.prod)}</p>`;
+    if(r.phase==='write'){
+      const stage=`<div class="stage">${head}<p class="story">${blank(r.prompt)}</p><p class="note">${R.timer(r.until)} seconds to write</p></div>${note}`;
+      const done=r.waiting.filter(x=>x.in).length;
+      const prog=`<div class="panel"><h3>Answers in: ${done} of ${r.waiting.length}</h3><ul class="list">${r.waiting.map(x=>`<li>${esc(R.name(x.id))}${you(x.id)}<span class="score">${x.in?'✓':'…'}</span></li>`).join('')}</ul></div>`;
+      if(prod)return`${stage}<p class="msg">You are the producer this round. When the answers are in, you pick the one you like best.</p>${prog}${board}`;
+      if(window._msr!==V.round){window._msr=V.round;window._ms=r.mine?r.mine.card:null}
+      if(window._ms&&!r.hand.includes(window._ms))window._ms=null;
+      const sel=window._ms,fresh=window._mk!==V.round?'data-fresh':'';window._mk=V.round;
+      const prev=sel?`<p class="preview">${line(r.prompt,sel,'')}</p>`:'<p class="note">Tap a star card to fill the blank.</p>';
+      const mine=r.mine?`<p class="msg">Your answer is in: ${line(r.prompt,r.mine.card,r.mine.twist)}<br><span class="note">You can change it until time runs out.</span></p>`:'';
+      return`${stage}<div class="panel"><h3>Your star cards</h3><div class="cards hand">${r.hand.map(c=>card(c,{size:'sm',btn:1,act:'sel',sel:c===sel})).join('')}</div>${prev}
+        <div class="act"><input type="text" id="twist" ${fresh} maxlength="60" placeholder="Optional twist, e.g. wearing a wedding garland" autocomplete="off" data-enter="submit" aria-label="Optional twist"><button class="btn red" data-act="submit">${r.mine?'Change answer':'Submit'}</button></div>${mine}</div>${prog}${board}`;
+    }
+    if(r.phase==='pick'){
+      return`<div class="stage">${head}<p class="story">${blank(r.prompt)}</p><p class="note">${prod?'Pick your favourite':pname+' is picking the best answer'} · ${R.timer(r.until)} seconds</p></div>${note}
+        <div class="panel"><h3>${prod?'Pick the best story':'The answers'}</h3>${answers(prod)}</div>${board}`;
+    }
+    const top=winA?`<p class="note">${pname} picked ${esc(R.name(r.winner))}${you(r.winner)} · +1</p><p class="story">${line(r.prompt,winA.card,winA.twist)}</p><div class="cards">${card(winA.card,{size:'sm'})}</div>`:`<p class="story">${blank(r.prompt)}</p><p class="note">${esc(r.note||'Nobody scores this round.')}</p>`;
+    return`<div class="stage">${head}${top}</div><div class="panel"><h3>All answers</h3>${answers(false)}</div>
+      ${R.isHost()?`<div class="act"><button class="btn gold" data-act="next">Next round now</button><span class="note">Next round in ${R.timer(r.until)} s</span></div>`:`<p class="note">Next round in ${R.timer(r.until)} s</p>`}${board}`;
+  },
+  ui:{
+    sel(el,R){window._ms=el.dataset.id;R.draw()},
+    submit(el,R){if(!window._ms)return toast('Tap a star card from your hand first.');R.act('submit',{id:window._ms,twist:document.getElementById('twist')?.value||''})}
+  }
+});
+}
+</script>
+</body>
+</html>

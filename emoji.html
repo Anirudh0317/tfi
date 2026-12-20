@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Emoji Cinema · TFI Party</title>
+<meta name="description" content="Describe a Telugu film in emojis only. Your friends race to type the right title from memory. First to get it scores most.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Hind:wght@400;600;700&family=Ramabhadra&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tfi.css">
+<style>
+.clue{font-size:clamp(34px,10vw,58px);line-height:1.25;letter-spacing:.06em;overflow-wrap:anywhere;margin:8px 0 4px}
+.clue.sm{font-size:clamp(26px,7vw,40px)}
+.hintl{color:#f3cfa9;font-size:14px;margin:6px 0 0}
+.secret{font-family:Anton,sans-serif;font-size:clamp(26px,6vw,40px);line-height:1.1;color:var(--gold);margin:4px 0 10px}
+.secret small{font-family:Hind,sans-serif;font-size:16px;color:#f3cfa9}
+.panel .secret{color:var(--vel)}.panel .secret small{color:var(--soft)}
+:root[data-theme=dark] .panel .secret{color:var(--gold)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .panel .secret{color:var(--gold)}}
+.emos{display:flex;flex-wrap:wrap;gap:4px;margin-top:10px}
+.emos button{font-size:22px;width:44px;height:44px;padding:0;border:1px solid var(--line);background:var(--panel);border-radius:8px;line-height:1}
+.emos button.k{font-size:15px;font-weight:700;width:auto;padding:0 10px}
+.feed li{font-size:15px}
+.feed li .g{overflow-wrap:anywhere}
+.got{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.stage .cards{margin-top:6px}
+</style>
+</head>
+<body>
+<header class="top"><a class="brand" href="./">← TFI Party<small>ఎమోజీ సినిమా</small></a></header>
+<main id="app"></main>
+<div id="toast" role="status"></div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="data.js"></script>
+<script src="net.js"></script>
+<script>
+{
+const {FILMS,card,esc,pick,findFilms}=TFI;
+const PTS=[3,2],COMPOSE=45e3,REVEAL=8e3,GAP=1500,GRACE=5e3;
+const EMO='🦸 🦹 👮 🕵️ 🧔 👩 👨‍👩‍👦 👶 👴 👵 💃 🕺 👰 🤵 🙏 💪 👊 🤝 💋 ❤️ 💔 😂 😭 😡 😱 😎 🤔 😴 🤡 👻 💀 🔥 💥 💣 🔫 🗡️ ⚔️ 🪓 🏹 🛡️ 🩸 💊 💉 🚗 🏍️ 🚂 ✈️ 🚁 🚢 🐎 🐘 🐅 🦁 🐍 🦅 🐒 🐕 🏠 🏰 🛕 🏛️ 🏫 🏥 🌾 🌊 ⛰️ 🌳 🌙 ☀️ ⭐ ⚡ 🌧️ 💰 💎 👑 📱 💻 🎓 ⚖️ 🏏 ⚽ 🎤 🎵 🥁 🎭 🎬 🍛 🍺 🍬 🕉️ 📿 ⏳ 🕰️ 🗺️ 🇮🇳 ❓ ❗ ➕ ➖ ➡️'.split(' ');
+/* emoji-only filter: no letters or digits in any script, no letter-like emoji (🅰 🆗 ™ Ⓜ), no spelled-out regional-indicator letters */
+const seg=typeof Intl!=='undefined'&&Intl.Segmenter?new Intl.Segmenter():null;
+const graphemes=s=>seg?Array.from(seg.segment(s),x=>x.segment):Array.from(s);
+const KEEP=/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}\uFE0F\u200D ?!+=→-]/u;
+const DROP=/[\p{L}\p{N}\u{1F100}-\u{1F1E5}\u{1F200}-\u{1F2FF}\u00A9\u00AE\u2122\u2139\u24C2\u3030\u303D\u3297\u3299]/u;
+const GLUE=/^[\uFE0F\u200D\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]+$/u,RI=/[\u{1F1E6}-\u{1F1FF}]/u;
+function clean(t){
+  const s=Array.from(String(t||'').slice(0,400).replace(/\s+/g,' ')).filter(c=>KEEP.test(c)&&!DROP.test(c)).join('').replace(/(^|[ ?!+=→-])[\uFE0F\u200D\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]+/gu,'$1');
+  return graphemes(s).filter(g=>!GLUE.test(g)&&(!RI.test(g)||g==='🇮🇳')).slice(0,40).join('').replace(/ +/g,' ').trim();
+}
+function deal(G){
+  let pool=FILMS.map((f,i)=>i).filter(i=>FILMS[i].c.length>=4&&!G.used.includes(i));
+  if(!pool.length){G.used=[];pool=FILMS.map((f,i)=>i).filter(i=>FILMS[i].c.length>=4)}
+  const f=pick(pool);G.used.push(f);return f;
+}
+function nextTurn(R,note=''){
+  const G=R.G;G.qi++;G.note=note;
+  if(G.qi>=G.q.length){G.over=true;return}
+  G.r={n:G.qi+1,giver:G.q[G.qi],film:deal(G),redealt:false,phase:'compose',until:R.until(COMPOSE),away:0,clue:'',hint:'',correct:[],pts:{},feed:[],last:{},count:{}};
+}
+function reveal(R){const r=R.G.r;r.phase='reveal';r.until=R.until(REVEAL)}
+function allIn(R){const G=R.G,r=G.r;return r.correct.length>0&&G.ids.filter(x=>x!==r.giver&&R.on(x)).every(x=>r.correct.includes(x))}
+Game({
+  id:'emoji',title:'Emoji Cinema',te:'ఎమోజీ సినిమా',min:3,max:8,solo:false,lateJoin:true,
+  blurb:'Describe a Telugu film in emojis only. First to type the right title scores.',
+  rules:['Players take turns as the clue-giver. The giver secretly gets a Telugu film, with some of its cast as a reminder, and may deal a different film once per turn.','The giver describes the film in emojis only, within 45 seconds. Letters and numbers in any language are removed, so only emojis, spaces and ? ! + - = → get through.','Everyone else types the film title from memory, as many times as they like (one guess every 1.5 seconds). Small spelling slips and well-known short names are accepted.','First correct guess scores 3, second scores 2, everyone after that scores 1. The giver scores 1 for each player who gets it.','While people are guessing, the giver can add one extra emoji hint.','The round ends when everyone has it or the time runs out, and the film is revealed. After everyone has had their clue turns, the highest score wins.'],
+  options:R=>`<label>Clue turns each <select id="o-turns">${[1,2].map(n=>`<option ${n===(R.opts.turns||1)?'selected':''}>${n}</option>`).join('')}</select></label><label>Guess time <select id="o-secs">${[60,90].map(n=>`<option value="${n}" ${n===(R.opts.secs||60)?'selected':''}>${n} seconds</option>`).join('')}</select></label>`,
+  readOptions:()=>({turns:+(document.getElementById('o-turns')?.value||1),secs:+(document.getElementById('o-secs')?.value||60)}),
+  optionsText:o=>`${o.turns||1} clue turn${(o.turns||1)>1?'s':''} each, ${o.secs||60} seconds to guess.`,
+  start(R,o){
+    const ids=R.ids(),turns=o.turns===2?2:1,secs=o.secs===90?90:60;
+    R.G={ids,turns,secs,q:[],qi:-1,scores:{},used:[],note:'',over:false,r:null};
+    for(let k=0;k<turns;k++)R.G.q.push(...ids);
+    ids.forEach(id=>R.G.scores[id]=0);
+    nextTurn(R);return R.G;
+  },
+  onJoin(R,id){const G=R.G;if(G.ids.includes(id))return;G.ids.push(id);G.scores[id]=0;for(let k=0;k<G.turns;k++)G.q.push(id)},
+  action(R,id,type,d){
+    const G=R.G,r=G.r;if(!r||G.over)return;
+    if(type==='next'){if(id===R.pid&&r.phase==='reveal')nextTurn(R);return}
+    if(id===r.giver){
+      if(type==='redeal'&&r.phase==='compose'&&!r.redealt){r.redealt=true;r.film=deal(G);return}
+      if(type==='clue'&&r.phase==='compose'){
+        const c=clean(d.text);if(!c)return R.tell(id,'Emojis only: letters and numbers are removed. Try some emojis.');
+        r.clue=c;r.phase='guess';r.until=R.until(G.secs*1000);G.note='';return;
+      }
+      if(type==='hint'&&r.phase==='guess'&&!r.hint){
+        const c=clean(d.text);if(!c)return R.tell(id,'Emojis only: letters and numbers are removed. Try some emojis.');
+        r.hint=c;return;
+      }
+      return;
+    }
+    if(type!=='guess'||r.phase!=='guess'||!G.ids.includes(id)||r.correct.includes(id))return;
+    const t=String(d.text||'').replace(/[\u0000-\u001f\u007f]/g,'').replace(/\s+/g,' ').trim().slice(0,60);if(!t)return;
+    const now=Date.now();if(now-(r.last[id]||0)<GAP)return R.tell(id,'Easy! One guess every 1.5 seconds.');
+    r.last[id]=now;r.count[id]=(r.count[id]||0)+1;
+    if(findFilms(t).includes(r.film)){
+      const p=PTS[r.correct.length]??1;r.correct.push(id);r.pts[id]=p;G.scores[id]=(G.scores[id]||0)+p;
+      r.pts[r.giver]=(r.pts[r.giver]||0)+1;G.scores[r.giver]=(G.scores[r.giver]||0)+1;
+      r.feed.push({id,ok:1});R.tell(id,`Correct! +${p}`);
+    }else r.feed.push({id,t});
+    if(r.feed.length>12)r.feed.splice(0,r.feed.length-12);
+    if(allIn(R))reveal(R);
+  },
+  tick(R){
+    const G=R.G,r=G.r;if(!r||G.over)return false;const now=Date.now();
+    if(r.phase==='compose'){
+      if(R.on(r.giver))r.away=0;else if(!r.away)r.away=now;
+      const gone=r.away&&now-r.away>GRACE;
+      if(gone||now>r.until){nextTurn(R,`${R.name(r.giver)} ${gone?'was away':'ran out of time'}, so that clue turn was skipped.`);return true}
+    }
+    if(r.phase==='guess'&&(now>r.until||allIn(R))){reveal(R);return true}
+    if(r.phase==='reveal'&&now>r.until){nextTurn(R);return true}
+    return false;
+  },
+  view(R,id){
+    const G=R.G,r=G.r,f=FILMS[r.film];
+    const show=r.phase==='reveal'||(id===r.giver&&!G.over);
+    return{over:G.over,n:r.n,total:G.q.length,ids:G.ids,scores:G.scores,note:G.note,
+      r:{giver:r.giver,phase:r.phase,until:r.until,clue:r.clue,hint:r.hint,redealt:r.redealt,correct:r.correct,pts:r.pts,feed:r.feed,mine:r.count[id]||0,
+        film:show?{t:f.t,y:f.y,c:f.c.slice(0,4)}:null}};
+  },
+  render(R){
+    const V=R.V,r=V.r,me=R.pid,giving=r.giver===me,gname=esc(R.name(r.giver));
+    const you=id=>id===me?' (you)':'';
+    const sorted=V.ids.slice().sort((a,b)=>(V.scores[b]||0)-(V.scores[a]||0));
+    const board=`<div class="panel"><h3>Scores</h3><ul class="list">${sorted.map(id=>`<li>${esc(R.name(id))}${you(id)}<span class="score">${V.scores[id]||0}</span></li>`).join('')}</ul></div>`;
+    const filmBox=(f,lbl)=>`<p class="note">${lbl}</p><p class="secret">${esc(f.t)} <small>(${f.y})</small></p><div class="cards">${f.c.map(c=>card(c,{size:'sm'})).join('')}</div>`;
+    if(V.over){
+      const best=V.scores[sorted[0]]||0,top=sorted.filter(id=>(V.scores[id]||0)===best);
+      const last=r.film&&r.phase==='reveal'?`<div class="panel"><h3>Last film</h3><p><b>${esc(r.film.t)}</b> (${r.film.y}) · clue ${esc(r.clue)}</p></div>`:'';
+      return`<div class="stage"><p class="note">Game over</p><h3>${top.map(id=>esc(R.name(id))).join(' & ')} ${top.length>1?'tie':'wins'} with ${best} point${best===1?'':'s'}</h3></div>${last}${board}`;
+    }
+    const key=[V.n,r.phase,r.mine,r.hint?1:0].join(':'),fresh=window._ek!==key?'data-fresh':'';window._ek=key;
+    const pad=to=>`<div class="act"><button class="btn ghost" data-act="pk" aria-expanded="${!!window._pk}">${window._pk?'Hide emoji keyboard':'Emoji keyboard'}</button></div>${window._pk?`<div class="emos">${EMO.map(e=>`<button type="button" data-act="emo" data-to="${to}" data-e="${esc(e)}" aria-label="Add ${esc(e)}">${esc(e)}</button>`).join('')}<button type="button" class="k" data-act="emo" data-to="${to}" data-e=" ">space</button><button type="button" class="k" data-act="bksp" data-to="${to}">⌫ back</button></div>`:''}`;
+    const head=`<p class="note">Clue ${V.n} of ${V.total} · ${giving?'You are':gname+' is'} the clue-giver</p>`;
+    const note=V.note?`<p class="msg">${esc(V.note)}</p>`:'';
+    if(r.phase==='compose'){
+      if(giving)return`<div class="stage">${head}${filmBox(r.film,'Your secret film')}<p class="note">Send your clue within ${R.timer(r.until)} seconds.</p></div>${note}
+        <div class="panel"><h3>Your emoji clue</h3><p class="note">Letters and numbers are removed, so only emojis, spaces and ? ! + - = → get through. Up to 40 emojis.</p>
+        <div class="act"><input type="text" id="clue" ${fresh} maxlength="200" placeholder="🦁 👑 🔥" autocomplete="off" autocorrect="off" spellcheck="false" data-enter="clue" aria-label="Emoji clue"><button class="btn red" data-act="clue">Send clue</button>${r.redealt?'':'<button class="btn" data-act="redeal">Deal another film</button>'}</div>${pad('clue')}</div>${board}`;
+      return`<div class="stage">${head}<h3>${gname} is picking emojis for a secret film…</h3><p class="note">Get ready to guess. ${R.timer(r.until)} seconds left for the clue.</p></div>${note}${board}`;
+    }
+    const clueBox=`<p class="clue" aria-label="Emoji clue">${esc(r.clue)}</p>${r.hint?`<p class="hintl">Extra hint</p><p class="clue sm">${esc(r.hint)}</p>`:''}`;
+    const got=r.correct.length?`<div class="got">${r.correct.map(id=>`<span class="chip">✓ ${esc(R.name(id))}${you(id)} +${r.pts[id]||0}</span>`).join('')}</div>`:'';
+    if(r.phase==='reveal'){
+      const gp=r.pts[r.giver]||0;
+      return`<div class="stage">${head}${clueBox}${filmBox(r.film,'It was')}${got||'<p class="note">Nobody got it this time.</p>'}<p class="note">${gname} scores ${gp} for the clue.</p></div>
+        ${R.isHost()?`<div class="act"><button class="btn gold" data-act="next">Next clue now</button><span class="note">Next clue in ${R.timer(r.until)} s</span></div>`:`<p class="note">Next clue in ${R.timer(r.until)} s</p>`}${board}`;
+    }
+    const feed=r.feed.length?`<div class="panel"><h3>Guesses</h3><ul class="list feed">${r.feed.slice().reverse().map(x=>x.ok?`<li class="win"><b>${esc(R.name(x.id))}${you(x.id)} got it!</b></li>`:`<li><b>${esc(R.name(x.id))}${you(x.id)}:</b> <span class="g">${esc(x.t)}</span> <span class="bad">✗</span></li>`).join('')}</ul></div>`:'';
+    const stage=`<div class="stage">${head}${clueBox}<p class="note">${R.timer(r.until)} seconds left</p>${got}</div>`;
+    if(giving){
+      const hint=r.hint?'<p class="note">Your extra hint is out. Fingers crossed.</p>':`<h3>Extra hint</h3><p class="note">You can add one more emoji hint, once.</p><div class="act"><input type="text" id="hint" ${fresh} maxlength="200" placeholder="🎬" autocomplete="off" autocorrect="off" spellcheck="false" data-enter="hint" aria-label="Extra emoji hint"><button class="btn red" data-act="hint">Add hint</button></div>${pad('hint')}`;
+      return`${stage}<div class="panel">${filmBox(r.film,'Your film')}</div><div class="panel">${hint}</div>${feed}${board}`;
+    }
+    const form=r.correct.includes(me)?`<p class="msg">You got it! +${r.pts[me]||0}. Waiting for the others…</p>`:
+      `<div class="panel"><h3>Which film is it?</h3><div class="act"><input type="text" id="guess" ${fresh} maxlength="60" placeholder="Type the film title" autocomplete="off" autocorrect="off" spellcheck="false" data-enter="guess" aria-label="Film title"><button class="btn red" data-act="guess">Guess</button></div></div>`;
+    return stage+form+feed+board;
+  },
+  ui:{
+    clue(el,R){const v=document.getElementById('clue')?.value||'';if(!v.trim())return toast('Type some emojis first.');R.act('clue',{text:v})},
+    hint(el,R){const v=document.getElementById('hint')?.value||'';if(!v.trim())return toast('Type some emojis first.');R.act('hint',{text:v})},
+    guess(el,R){const v=(document.getElementById('guess')?.value||'').trim();if(!v)return toast('Type a film title.');R.act('guess',{text:v});setTimeout(()=>document.getElementById('guess')?.focus(),50)},
+    pk(el,R){window._pk=!window._pk;R.draw()},
+    emo(el){const i=document.getElementById(el.dataset.to);if(i)i.value+=el.dataset.e},
+    bksp(el){const i=document.getElementById(el.dataset.to);if(i)i.value=graphemes(i.value).slice(0,-1).join('')}
+  }
+});
+}
+</script>
+</body>
+</html>
